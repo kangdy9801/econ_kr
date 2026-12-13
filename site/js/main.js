@@ -1,11 +1,28 @@
 // 올리기 → PDF 읽기 → 추출 → 분석 → 저장 → 그리기
-import * as pdfjsLib from "../vendor/pdfjs/pdf.min.mjs";
 import { pdfToPages } from "./pdflines.js";
 import { detectKind, extractTrade, extractIndustry } from "./extract.js";
 import { analyze, label } from "./analyze.js";
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("../vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href;
-const CMAPS = new URL("../vendor/pdfjs/cmaps/", import.meta.url).href;
+// pdf.js 위치. 기본은 site/vendor 의 파일, index.html 에서 window.KC_LIB 로 바꿀 수 있다(예: CDN).
+const LIB = Object.assign({
+  pdf: new URL("../vendor/pdfjs/pdf.min.mjs", import.meta.url).href,
+  worker: new URL("../vendor/pdfjs/pdf.worker.min.mjs", import.meta.url).href,
+  cmaps: null, // 한글 보도자료는 글자 대응표(cmaps) 없이 읽힘. 필요하면 vendor/pdfjs/cmaps/ 를 넣고 주소를 적는다
+  workerFromBlob: false,
+}, window.KC_LIB || {});
+let pdfjsLib = null;
+async function loadPdfjs() {
+  if (pdfjsLib) return pdfjsLib;
+  pdfjsLib = await import(LIB.pdf);
+  if (LIB.workerFromBlob) {
+    // 다른 주소의 워커는 직접 띄울 수 없어, 그 파일을 불러오는 작은 모듈 워커를 만든다
+    const src = URL.createObjectURL(new Blob([`import ${JSON.stringify(LIB.worker)};`], { type: "text/javascript" }));
+    pdfjsLib.GlobalWorkerOptions.workerPort = new Worker(src, { type: "module" });
+  } else {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = LIB.worker;
+  }
+  return pdfjsLib;
+}
 const STORE = "kc-reports-v1";
 const $ = (s) => document.querySelector(s);
 
@@ -15,7 +32,7 @@ let local = {};    // id -> report
 const cache = {};  // id -> report (shared 불러온 것)
 
 function loadLocal() {
-  try { local = JSON.parse(localStorage.getItem(STORE) || "{}"); } catch { local = {}; }
+  try { local = JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch { local = {}; }
 }
 function saveLocal() {
   try { localStorage.setItem(STORE, JSON.stringify(local)); return true; }
@@ -56,9 +73,11 @@ async function showReport(id) {
   if (!id) return;
   const rep = await getReport(id);
   window.KC.render(rep);
-  const u = new URL(location.href);
-  u.searchParams.set("m", id);
-  history.replaceState(null, "", u.pathname + u.search + location.hash);
+  try {
+    const u = new URL(location.href);
+    u.searchParams.set("m", id);
+    history.replaceState(null, "", u.pathname + u.search + location.hash);
+  } catch { /* 주소를 바꿀 수 없는 환경(미리보기 등) */ }
 }
 
 // ---------- 올리기 화면 ----------
@@ -121,13 +140,14 @@ async function run() {
   $("#progress").hidden = false;
   try {
     await loadHolidays();
+    const pdfjs = await loadPdfjs();
     const parsed = {};
     let done = 0;
     for (const file of files) {
       log(`${file.name} 읽는 중…`);
       const data = new Uint8Array(await file.arrayBuffer());
-      const pages = await pdfToPages(pdfjsLib, data, {
-        cMapUrl: CMAPS,
+      const pages = await pdfToPages(pdfjs, data, {
+        cMapUrl: LIB.cmaps || undefined,
         onProgress: (p, n) => { bar.style.width = `${Math.round(((done + p / n) / files.length) * 90)}%`; },
       });
       done++;
@@ -215,7 +235,8 @@ async function start() {
   loadLocal();
   await loadShared();
   const ids = refreshPicker();
-  const want = new URLSearchParams(location.search).get("m");
+  let want = null;
+  try { want = new URLSearchParams(location.search).get("m"); } catch { /* 없음 */ }
   const first = ids.includes(want) ? want : ids[0];
   if (first) { $("#month-pick").value = first; await showReport(first); }
   else { $("#upload").hidden = false; document.querySelectorAll(".panel").forEach((p) => (p.hidden = true)); }

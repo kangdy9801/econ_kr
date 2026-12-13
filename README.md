@@ -28,7 +28,7 @@
 
 ## 처음 설정
 
-1. 이 폴더를 새 GitHub 저장소로 올립니다(`node_modules/` 는 빼고).
+1. 이 폴더를 새 GitHub 저장소로 올립니다(`node_modules/` 는 빼고). 웹에서 끌어다 올릴 때는 숨김 폴더인 `.github` 가 빠지기 쉬우니, 올린 뒤 `.github/workflows/deploy.yml` 이 있는지 확인하세요. 없으면 **Add file → Create new file** 에서 이름을 `.github/workflows/deploy.yml` 로 적고 내용을 붙여 넣으면 됩니다.
 2. 저장소 **Settings → Pages → Build and deployment → Source** 를 **GitHub Actions** 로 바꿉니다.
 3. `main` 에 푸시하면 배포됩니다. 주소는 Actions 실행 결과의 deploy 단계에 나옵니다.
 
@@ -76,7 +76,7 @@ site/                 배포되는 사이트 전체
   js/app.js           탭과 차트 그리기
   data/               공휴일 표
   reports/            저장소에 공유한 결과(index.json + 달별 JSON)
-  vendor/             Chart.js, pdf.js(+ 한글용 cmaps)
+  vendor/             Chart.js(그래프), pdf.js(브라우저에서 PDF 읽기)
 input/                공유용 PDF와 선택 심리지수(extra.json)
 tools/                build-reports.mjs(공유 결과 만들기), check.mjs(추출 확인), make-holidays.py
 ```
