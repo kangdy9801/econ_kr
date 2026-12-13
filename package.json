@@ -1,0 +1,17 @@
+{
+  "name": "kr-econ-monthly",
+  "version": "1.0.0",
+  "description": "산업활동동향·수출입동향 PDF 자동 분석 사이트",
+  "scripts": {
+    "build:reports": "node tools/build-reports.mjs",
+    "serve": "cd site && python3 -m http.server 8000",
+    "check": "node tools/check.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "pdfjs-dist": "4.10.38"
+  },
+  "type": "module"
+}
