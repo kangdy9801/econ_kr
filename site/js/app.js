@@ -45,13 +45,16 @@
       ctx.fillStyle = C().muted;
       ch.data.datasets.forEach((ds, i) => {
         const meta = ch.getDatasetMeta(i);
-        if (meta.hidden || meta.type !== "bar") return;
+        if (meta.hidden || (meta.type !== "bar" && !(meta.type === "line" && opts.lines))) return;
         meta.data.forEach((bar, j) => {
           const v = ds.data[j];
           if (v === null || v === undefined) return;
           const lv = ds.rawLabels ? ds.rawLabels[j] : v;
           const txt = opts.fmt ? opts.fmt(lv) : String(lv);
-          if (ch.options.indexAxis === "y") {
+          if (meta.type === "line") {
+            ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+            ctx.fillText(txt, bar.x, bar.y - 6);
+          } else if (ch.options.indexAxis === "y") {
             ctx.textAlign = v >= 0 ? "left" : "right"; ctx.textBaseline = "middle";
             ctx.fillText(txt, bar.x + (v >= 0 ? 4 : -4), bar.y);
           } else {
@@ -140,6 +143,7 @@
   // ---------- 지난달 대비 / 작년 대비 공통 ----------
   const COMP_HTML = (k) => `
     <div class="box"><h2 id="${k}-h"></h2><ul class="notes" id="${k}-banner"></ul></div>
+    ${EASY_HTML(k)}
     <div class="box"><h2>산업활동 주요 지표</h2><p class="hint" id="${k}-ind-hint"></p>
       <div class="chart tall"><canvas id="c-${k}-ind"></canvas></div>
       <div class="scroll"><table class="tbl" id="${k}-ind-table"></table></div></div>
@@ -158,7 +162,8 @@
       <div class="scroll"><table class="tbl click" id="${k}-items-table"></table></div>
       <div class="detail" id="${k}-item-detail" hidden></div></div>
     <div class="box"><h2>지역별</h2><div class="scroll"><table class="tbl click" id="${k}-region-table"></table></div>
-      <div class="detail" id="${k}-region-detail" hidden></div></div>`;
+      <div class="detail" id="${k}-region-detail" hidden></div></div>
+    </div>`;
 
   R.mom = () => renderComp("mom");
   R.yoy = () => renderComp("yoy");
@@ -166,6 +171,8 @@
   function renderComp(k) {
     const panel = document.getElementById("tab-" + k);
     panel.innerHTML = COMP_HTML(k);
+    wireSub(k);
+    easySections(k);
     const isM = k === "mom", c = C(), cal = D.calendar;
     const ind = D.industry, ims = ind.months, icur = ims[ims.length - 1], iprev = ims[ims.length - 2], iago = ind.context.ago;
     const tr = D.trade, tms = tr.months, t = tr.total, tcur = tms[tms.length - 1], tprev = tms[tms.length - 2], tago = tms[0];
@@ -318,6 +325,288 @@
       { type: "line", label: "전년비(%)", data: it.yoy_series, borderColor: c.warn, backgroundColor: c.warn, yAxisID: "y1", tension: 0 }] },
       options: { scales: { y1: { position: "right", grid: { drawOnChartArea: false } } } } });
     d.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+
+  // ---------- ①②③ 쉬운 설명 섹션 (지난달/작년 탭 공통) ----------
+  const KW = { mom: "지난달", yoy: "작년 같은 달" };
+  const EASY_HTML = (k) => `
+    <nav class="subtabs" id="${k}-subtabs">
+      <button data-sub="wd">일한 날</button><button data-sub="factor">수출 요인</button><button data-sub="items">품목 세부</button><button data-sub="stock">생산·출하·재고</button><button data-sub="detail">지표·품목·지역</button>
+    </nav>
+    <div class="sub" data-sub="wd">
+    <h2 class="sec">① 일한 날(조업일수) — 명절·휴일부터 따져 봐요</h2>
+    <div class="box"><p class="hint">조업일수 = 일한 날. 수출은 평일 1일 + 토요일 0.5일로 세고(공휴일은 빼요), 공장은 쉬지 않은 평일만 세요. 일한 날이 많으면 같은 속도로 일해도 숫자가 커져요.</p>
+      <div id="${k}-wd"></div></div>
+    </div>
+    <div class="sub" data-sub="factor" hidden>
+    <h2 class="sec">② 수출은 왜 변했나: 일한 날 · 값(가격) · 양(물량) · 무게(톤)</h2>
+    <div class="box"><h2>품목 한 줄 요약</h2><div class="oneline" id="${k}-oneline"></div></div>
+    <div class="box"><h2>수출 변화를 조각으로 나누기</h2><div class="chart"><canvas id="c-${k}-fparts"></canvas></div><p class="hint" id="${k}-fparts-hint"></p></div>
+    <div class="box"><h2>4가지 비교표: 일한 날 · 값 · 양 · 무게</h2><div class="scroll"><table class="tbl" id="${k}-ftable"></table></div></div>
+    <div class="cards" id="${k}-fcards"></div>
+    <div class="box"><h2 id="${k}-fpv-h"></h2><div class="chart tall"><canvas id="c-${k}-fpv"></canvas></div><p class="hint" id="${k}-fpv-hint"></p></div>
+    <div class="box"><h2>품목별: 무엇 때문에 변했나</h2>
+      <p class="hint" id="${k}-fitems-hint"></p>
+      <div class="chart tall"><canvas id="c-${k}-fitems"></canvas></div>
+      <div class="scroll"><table class="tbl" id="${k}-fitems"></table></div></div>
+    <div class="box"><h2>반도체: 수출액 · 값 · 추정한 양 (7월 = 100)</h2><div class="chart"><canvas id="c-${k}-fsemi"></canvas></div>
+      <p class="hint">하루 평균 수출액을 D램 값으로 나누면 '판 양'을 어림할 수 있어요. 검은 선(수출액)이 주황 선(값)보다 훨씬 높으면 값만 오른 게 아니라 양도 늘어난 거예요.</p></div>
+    </div>
+    <div class="sub" data-sub="items" hidden>
+    <h2 class="sec">품목 세부: 전체 → 세부 → 더 세부로 내려가 보기</h2>
+    <p class="hint" id="${k}-dt-hint"></p>
+    <div class="box"><h2>가격 한눈에: 품목별 가격이 얼마나 변했나</h2><div class="chart"><canvas id="c-${k}-pall"></canvas></div>
+      <p class="hint">보도자료에 실린 가격을 '처음 시점 → 지금'으로 비교했어요. 시점은 가격마다 달라요(막대에 마우스를 올리면 나와요). 품목을 펼치면 가격마다 그래프가 있어요.</p></div>
+    <div id="${k}-dt"></div>
+    </div>
+    <div class="sub" data-sub="stock" hidden>
+    <h2 class="sec">③ 공장 창고: 만든 것(생산) → 내보낸 것(출하) → 남은 것(재고)</h2>
+    <div class="cards" id="${k}-scards"></div>
+    <div class="grid2">
+      <div class="box"><h2 id="${k}-slevel-h"></h2><div class="chart"><canvas id="c-${k}-slevel"></canvas></div><p class="hint" id="${k}-slevel-hint"></p></div>
+      <div class="box"><h2>반도체: 만든 양과 창고에 남은 양</h2><div class="chart"><canvas id="c-${k}-ssemi"></canvas></div><p class="hint">반도체 재고는 산업활동동향 본문 숫자(최근 6개월)예요.</p></div>
+    </div>
+    <div class="box"><h2>광공업 전체: 달마다 어떤 흐름이었나</h2><p class="hint">특정 품목이 아니라 광업+제조업 전체를 합친 숫자예요. 업종별 세부는 아래 '업종별 창고 흐름'에서 봐요(업종별 숫자는 보도자료에 이번 달 것만 있어요).</p><div class="scroll"><table class="tbl" id="${k}-smonths"></table></div></div>
+    <div class="box"><h2>업종별 창고 흐름 (제조업 → 업종 → 세부 업종)</h2><div class="chart tall"><canvas id="c-${k}-sind"></canvas></div>
+      <div class="scroll"><table class="tbl" id="${k}-sind"></table></div></div>
+    <div class="box"><h2>판정 읽는 법</h2><ul class="notes">
+      <li>생산↓ 출하↓ 재고↑ → <b>덜 팔려서 쌓임</b> (사 가는 사람이 줄었어요)</li>
+      <li>생산↑ 출하↓ 재고↑ → <b>많이 만들었는데 덜 팔려 쌓임</b></li>
+      <li>생산↑ 출하↑ 재고↑, 생산이 더 많이 늘면 → <b>많이 만들어서 쌓임</b></li>
+      <li>생산↑ 출하↑ 재고↓ → <b>많이 만들고 더 많이 팔아 재고 감소</b> (잘 팔리는 중)</li>
+      <li>생산↓ 출하↑ 재고↓ → <b>덜 만들었는데 잘 팔려 재고 소진</b></li>
+      <li>생산↓ 출하↓ 재고↓, 생산이 더 많이 줄면 → <b>덜 만들어서 출하·재고 모두 감소</b></li>
+      <li>생산↓ 출하↓ 재고↓, 출하가 더 많이 줄면 → <b>덜 팔렸지만 생산을 줄여 재고 감소</b> (재고 정리)</li>
+      <li>±0.5% 안쪽은 '그대로'로 봐요. 산업활동은 수출보다 한 달 앞선 달이에요.</li></ul></div>
+    </div>
+    <div class="sub" data-sub="detail" hidden>
+    <h2 class="sec">④ 더 자세히: 산업활동 지표 · 품목 · 지역</h2>`;
+
+  state.sub = state.sub || { mom: "wd", yoy: "wd" };
+  function wireSub(k) {
+    const panel = document.getElementById("tab-" + k);
+    const go = (name) => {
+      state.sub[k] = name;
+      panel.querySelectorAll(".sub").forEach((d) => (d.hidden = d.dataset.sub !== name));
+      panel.querySelectorAll(".subtabs button").forEach((b) => b.classList.toggle("on", b.dataset.sub === name));
+      // 숨겨져 있던 그래프 크기 맞추기
+      requestAnimationFrame(() => Object.entries(charts).forEach(([id, ch]) => { if (id.includes(k)) ch.resize(); }));
+    };
+    panel.querySelectorAll(".subtabs button").forEach((b) => b.addEventListener("click", () => { go(b.dataset.sub); b.scrollIntoView({ block: "nearest" }); }));
+    go(state.sub[k]);
+  }
+
+  const FCOL = () => { const c = C(); return { wd: c.gray, ton: c.blue, volume: c.blue, price: c.warn, rest: "#9aa5b1" }; };
+
+  function itemDetails(k) {
+    const box = $(`#${k}-dt`), list = D.item_details;
+    if (!list) { box.replaceChildren(el("p", { text: "예전에 저장된 결과라 품목 세부가 없어요. PDF를 다시 올려 주세요." })); return; }
+    const isM = k === "mom";
+    $(`#${k}-dt-hint`).textContent = (isM
+      ? "지난달 대비 숫자는 품목 전체만 나와요. 품목 안의 세부(신차·중고차, 메모리·시스템 등)는 보도자료에 작년 대비로만 실려 있어서, 아래 세부 표는 작년 같은 달과 비교한 거예요. "
+      : "") + "품목을 누르면 펼쳐져요. '기여도'는 세부 항목이 품목 전체 증감률을 몇 %p 움직였는지예요(합치면 전체 증감률).";
+    const bar = (v, max) => { const w = Math.min(100, (Math.abs(v || 0) / (max || 1)) * 100);
+      return el("span", { class: "cbar" }, el("span", { class: "cbar-in " + (v >= 0 ? "pos" : "neg"), style: `width:${w / 2}%;${v >= 0 ? "left:50%" : "right:50%"}` })); };
+    const allP = [];
+    for (const d of list) for (const g of d.groups) if (g.kind === "price") for (const p of g.rows) allP.push({ item: d.name, ...p });
+    if (allP.length) {
+      const c = C();
+      allP.sort((a, b) => b.change - a.change);
+      chart(`c-${k}-pall`, { type: "bar", data: { labels: allP.map((p) => `${p.item} · ${p.name}`), datasets: [{ label: "처음 대비 변화(%)", data: allP.map((p) => p.change),
+        backgroundColor: allP.map((p) => (p.change >= 0 ? c.up : c.down)) }] },
+        options: { indexAxis: "y", plugins: { legend: { display: false }, valueLabels: { on: true, fmt: (v) => pct(v) },
+          tooltip: { callbacks: { afterLabel: (x) => { const p = allP[x.dataIndex]; return `${p.points[0].label} ${p.points[0].value} → ${p.points[p.points.length - 1].label} ${p.points[p.points.length - 1].value} (${p.unit})`; } } } },
+          scales: { x: { grace: "12%", ticks: { callback: (v) => v + "%" } } } } });
+      document.getElementById(`c-${k}-pall`).parentElement.style.height = Math.max(240, allP.length * 30 + 60) + "px";
+      charts[`c-${k}-pall`].resize();
+    }
+    box.replaceChildren(...list.map((d, idx) => {
+      const pending = [];
+      const ch = isM ? d.mom : d.yoy, one = d.oneline[k] || "";
+      const head = el("summary", {}, el("span", { class: "dt-name", text: d.name }), el("span", { class: "dt-amt", text: `${n1(d.total.cur)}억$` }),
+        el("span", { class: "dt-ch " + cls(ch), text: pct(ch) }), el("span", { class: "dt-one", text: one }));
+      const body = el("div", { class: "dt-body" });
+      body.append(el("p", { class: "dt-sum" }, ...d.summary.map((x) => el("span", { text: x + " " }))));
+      if (d.story.length) body.append(el("h4", { text: "보도자료가 말한 이유" }), el("ul", { class: "notes" }, ...d.story.map((x) => el("li", {}, el("b", { class: x.dir > 0 ? "up" : x.dir < 0 ? "down" : "", text: x.dir > 0 ? "↑ " : x.dir < 0 ? "↓ " : "· " }), x.text))));
+      for (const g of d.groups) {
+        if (g.kind === "split") {
+          const mx = Math.max(...g.rows.map((r) => Math.abs(r.contrib || 0)), 1);
+          const t = el("table", { class: "tbl" });
+          t.append(el("thead", {}, el("tr", {}, ...["세부", "작년(억$)", "올해(억$)", "작년 대비", "기여도", "", "비중"].map((h, i) => el("th", { class: i === 0 ? "l" : "", text: h })))),
+            el("tbody", {}, ...g.rows.map((r) => el("tr", {}, el("td", { class: "l", text: "└ " + r.name + (r.derived ? " (계산)" : "") }), el("td", { text: n1(r.ago) }), el("td", { text: n1(r.cur) }),
+              el("td", { class: cls(r.yoy), text: pct(r.yoy) }), el("td", { class: cls(r.contrib), text: pct(r.contrib, "%p") }), el("td", {}, bar(r.contrib, mx)), el("td", { text: r.share === null ? "—" : r.share + "%" })))));
+          body.append(el("h4", { text: `나눠 보기: ${g.title}` }), el("div", { class: "scroll" }, t), el("p", { class: "hint", text: g.verdict }));
+        } else if (g.kind === "price") {
+          const grid = el("div", { class: "pgrid" });
+          g.rows.forEach((p, j) => {
+            const id = `c-${k}-pr-${idx}-${j}`;
+            grid.append(el("div", { class: "pbox" }, el("div", { class: "pt" }, el("b", { text: p.name }), ` (${p.unit}) `, el("span", { class: cls(p.change), text: pct(p.change) })),
+              el("div", { class: "chart small" }, el("canvas", { id }))));
+            pending.push(() => {
+              const c = C(), two = p.points.length === 2;
+              const vals = p.points.map((q) => q.value), mn = Math.min(...vals), mx = Math.max(...vals);
+              const fmt = (v) => (v >= 1000 ? Math.round(v).toLocaleString("ko-KR") : String(+v.toFixed(2)));
+              chart(id, { type: two ? "bar" : "line", data: { labels: p.points.map((q) => q.label || ""), datasets: [{ label: p.name, data: vals,
+                backgroundColor: two ? [c.gray, p.change >= 0 ? c.up : c.down] : c.warn, borderColor: c.warn, tension: 0, pointRadius: 4,
+                pointBackgroundColor: p.points.map((q) => (p.peak && q === p.peak ? c.down : c.warn)) }] },
+                options: { plugins: { legend: { display: false }, valueLabels: { on: true, lines: true, fmt } },
+                  layout: { padding: { top: 18 } },
+                  scales: { y: two ? { beginAtZero: true, grace: "15%" } : { suggestedMin: mn - (mx - mn) * 0.15, suggestedMax: mx + (mx - mn) * 0.2 },
+                    x: { ticks: { maxRotation: 0, autoSkip: false, font: { size: 10 } } } } } });
+            });
+          });
+          body.append(el("h4", { text: "값(가격) 흐름" }), grid, el("ul", { class: "notes" }, ...g.rows.map((p) => el("li", {},
+            el("b", { text: p.name + " " }), p.points.map((q) => `${q.label} ${q.value.toLocaleString("ko-KR")}`).join(" → ") + ` (${p.unit}) `,
+            el("span", { class: cls(p.change), text: `처음 대비 ${pct(p.change)}` }), p.from_peak !== null && p.from_peak !== undefined && p.from_peak < -3 ? ` · 가장 비쌌던 ${p.peak.label}보다 ${pct(p.from_peak)}` : ""))));
+        } else if (g.kind === "region") {
+          body.append(el("h4", { text: g.title }), el("div", { class: "scroll" }, (() => { const t = el("table", { class: "tbl" });
+            t.append(el("thead", {}, el("tr", {}, ...["지역", "올해(억$)", "작년 대비"].map((h, i) => el("th", { class: i === 0 ? "l" : "", text: h })))),
+              el("tbody", {}, ...g.rows.map((r) => el("tr", {}, el("td", { class: "l", text: "└ " + r.name }), el("td", { text: n1(r.cur) }), el("td", { class: cls(r.yoy), text: pct(r.yoy) })))));
+            return t; })()), el("p", { class: "hint", text: g.verdict }));
+        }
+      }
+      if (d.factory) {
+        const fk = d.factory[k];
+        body.append(el("h4", { text: `공장에서는 (산업활동 '${d.factory.industry}', ${lab(D.industry_month)}, ${isM ? "지난달" : "작년"} 대비)` }),
+          el("p", {}, `만든 양 ${pct(fk.생산)} · 내보낸 양 ${pct(fk.출하)} · 창고 ${pct(fk.재고)} → `, el("b", { class: "flow " + fk.flow.tag, text: fk.flow.label }), ` ${fk.flow.text}`),
+          ...(isM && d.factory.notes.length ? [el("p", { class: "hint", text: "세부(산업활동 본문): " + d.factory.notes.join("; ") })] : []));
+      }
+      const det = el("details", { class: "dt" }, head, body);
+      let done = false;
+      det.addEventListener("toggle", () => { if (det.open && !done) { done = true; pending.forEach((fn) => fn()); } });
+      return det;
+    }));
+  }
+
+  function easySections(k) {
+    const F = D.factors && D.factors[k], S = D.stock;
+    if (!F || !S) { $(`#${k}-wd`).replaceChildren(el("p", { text: "예전에 저장된 결과라 이 부분이 없어요. 이 달의 PDF 두 개를 다시 올려 분석해 주세요." })); return; }
+    const c = C(), col = FCOL(), isM = k === "mom";
+    // ① 일한 날
+    $(`#${k}-wd`).replaceChildren(...F.workdays.lines.map((l) => el("div", { class: "wd-line" },
+      el("p", {}, el("b", { text: l.who === "수출" ? "수출 " : "공장 " }), tag(l.diff > 0 ? "warn" : l.diff < 0 ? "warn" : "ok", l.diff === 0 ? "차이 없음" : `${l.diff > 0 ? "+" : ""}${l.diff}일 → 약 ${pct(l.effect)} 효과`)),
+      el("p", { text: l.text.replace(/^(수출|공장\(산업활동\)): /, "") }),
+      el("ul", { class: "notes" }, ...l.detail.map((d) => el("li", { text: d }))))));
+
+    // ② 네 조각
+    const r = F.total, names = { wd: "일한 날", ton: "실어 보낸 무게(하루)", price: "톤당 값" };
+    chart(`c-${k}-fparts`, { type: "bar", data: { labels: [...["wd", "ton", "price"].map((x) => names[x]), "= 수출 금액 변화"], datasets: [
+      { label: "%p", data: [r.parts.wd, r.parts.ton, r.parts.price, r.raw], backgroundColor: [col.wd, col.ton, col.price, c.fg] }] },
+      options: { indexAxis: "y", plugins: { legend: { display: false }, valueLabels: { on: true, fmt: (v) => pct(v, "%p") } },
+        scales: { x: { grace: "18%", ticks: { callback: (v) => v + "%p" } } } } });
+    $(`#${k}-fparts-hint`).textContent = `세 조각을 더하면 수출 금액 변화(${pct(r.raw)})가 돼요. ` +
+      (r.main ? `가장 큰 조각: ${r.main.name}${r.main.share ? ` (${r.main.share}%)` : " (반대쪽 조각을 메우고도 남았어요)"}.` : "조각들이 서로 반대로 움직였어요.");
+    const b = F.bok, fa = D.factors.factory;
+    const cl = (v) => ({ t: pct(v), cls: cls(v) });
+    table(`${k}-ftable`, [{ t: "요인", l: 1 }, { t: `${KW[k]} 대비` }, { t: "쉽게 말하면", l: 1 }], [
+      { cells: ["① 일한 날", `${r.wd_from}일 → ${r.wd_to}일 (${pct(r.wd)})`, "일한 날만큼 저절로 늘어난 몫"] },
+      { cells: ["② 값: 1톤당 수출액", `${n1(r.usd_per_ton_from)} → ${n1(r.usd_per_ton_to)}달러 (${pct(r.price_per_ton)})`, "값이 오름 + 비싼 물건(반도체)을 더 많이 판 효과"] },
+      { cells: ["② 값: 단가지수(한국은행)", b.raw !== undefined ? `${lab(b.to)} ${pct(b.unit_price)}` : `아직 없음(${lab(b.missing_month)}분 미발표)`, "같은 물건의 값만 비교한 숫자"] },
+      { cells: ["③ 양: 물량지수(한국은행)", b.raw !== undefined ? `${lab(b.to)} ${pct(b.volume_index)}` : "아직 없음", "몇 개(얼마어치) 팔았나"] },
+      { cells: ["③ 양: 공장에서 만든 양", { t: `${lab(fa.month)} ${pct(fa["생산_" + k])}`, cls: cls(fa["생산_" + k]) }, "얼마나 만들었나"] },
+      { cells: ["③ 양: 공장에서 수출로 내보낸 양", { t: `${lab(fa.month)} ${pct(fa["수출출하_" + k])}`, cls: cls(fa["수출출하_" + k]) }, "얼마나 팔렸나(내보냈나)"] },
+      { cells: ["④ 무게(톤)", `${n1(r.ton_from)} → ${n1(r.ton_to)}만톤 (${pct(r.ton_total)}, 하루 ${pct(r.ton_daily)})`, "석유·철강처럼 무거운 물건이 좌우"] },
+      { cells: [{ t: "= 수출 금액" }, cl(r.raw), `하루 평균으로는 ${pct(r.daily_value)}`] }]);
+    cards(`${k}-fcards`, F.text.map((t) => ({ tag: t.tag, verdict: t.title, text: t.text })));
+
+    // 값과 양을 한 그래프에
+    const ch = D.factors.chart, L = ch.months.map(lab);
+    const ln = (label, data, color, dash, axis) => ({ type: "line", label, data, borderColor: color, backgroundColor: color, tension: 0, borderDash: dash || [], yAxisID: axis || "y" });
+    if (isM) {
+      $(`#${k}-fpv-h`).textContent = "값(가격)과 양(물량)을 한 그래프에 (첫 달 = 100)";
+      chart(`c-${k}-fpv`, { data: { labels: L, datasets: [
+        ln("수출 금액", ch.금액, c.fg), ln("무게(톤)", ch.톤, c.blue), ln("양: 물량지수(한은)", ch.물량지수, c.blue, [5, 4]),
+        ln("값: 1톤당 금액", ch.톤당가격, c.warn), ln("값: 단가지수(한은)", ch.단가지수, c.warn, [5, 4]),
+        { type: "bar", label: "일한 날(오른쪽)", data: ch.조업일수, backgroundColor: c.line, yAxisID: "y1", order: 9 }] },
+        options: { interaction: { mode: "index", intersect: false }, scales: { y: { title: { display: true, text: "첫 달 = 100" } },
+          y1: { position: "right", min: 0, max: 30, grid: { drawOnChartArea: false }, title: { display: true, text: "일" } } } } });
+      $(`#${k}-fpv-hint`).textContent = "검은 선(금액)이 파란 선(양)보다 위로 벌어지면 '비싸게 팔아서' 늘어난 수출, 같이 오르면 '많이 팔아서' 늘어난 수출이에요. 회색 막대는 그달 일한 날이에요.";
+    } else {
+      $(`#${k}-fpv-h`).textContent = "작년 같은 달보다 얼마나 변했나: 금액 · 무게 · 1톤당 값 (%)";
+      chart(`c-${k}-fpv`, { data: { labels: L, datasets: [
+        ln("수출 금액", ch.yoy_금액, c.fg), ln("무게(톤)", ch.yoy_톤, c.blue), ln("1톤당 값", ch.yoy_톤당가격, c.warn)] },
+        options: { interaction: { mode: "index", intersect: false }, scales: { y: { ticks: { callback: (v) => v + "%" } } } } });
+      $(`#${k}-fpv-hint`).textContent = "파란 선(무게)은 0% 근처인데 검은 선(금액)과 주황 선(값)이 높이 올라가 있으면, 같은 양을 훨씬 비싸게 팔았다는 뜻이에요.";
+    }
+
+    // 품목별
+    const its = F.items.filter((i) => i.raw !== null);
+    $(`#${k}-fitems-hint`).textContent = isM
+      ? "지난달 비교는 보도자료에 품목별 값·양 숫자가 없어서, 반도체(D램 값)만 값과 양을 나눠요. 다른 품목은 '일한 날'과 '하루 평균'으로 나누고 공장 출하를 같이 봐요."
+      : "숫자가 있는 품목(반도체·석유제품·석유화학·철강)은 값과 양을 계산해서 나누고, 나머지는 보도자료 문장('단가 상승' = 값↑, '물량 증가' = 양↑)을 화살표로 표시해요.";
+    const ds = (key, label, color) => ({ label, data: its.map((i) => i.parts[key] ?? null), backgroundColor: color, stack: "s" });
+    chart(`c-${k}-fitems`, { type: "bar", data: { labels: its.map((i) => i.name), datasets: [
+      ds("wd", "일한 날", col.wd), ds("price", "값", col.price), ds("volume", "양", col.volume), ds("rest", "하루 평균(값·양 못 나눔)", col.rest)] },
+      options: { indexAxis: "y", interaction: { mode: "index", intersect: false },
+        plugins: { tooltip: { callbacks: { footer: (x) => "수출 금액 " + pct(its[x[0].dataIndex].raw) } } },
+        scales: { x: { stacked: true, ticks: { callback: (v) => v + "%p" } }, y: { stacked: true } } } });
+    const ar = (d) => (d === 1 ? "↑" : d === -1 ? "↓" : d === 2 ? "↕" : "");
+    const priceCell = (o) => o.price !== null ? { t: pct(o.price) + (o.price2 !== null && o.price2 !== undefined ? ` (낸드 ${pct(o.price2)})` : ""), cls: cls(o.price) }
+      : o.clue && o.clue.price ? { t: ar(o.clue.price) + " 보도자료", cls: o.clue.price === 1 ? "up" : o.clue.price === -1 ? "down" : "" } : "—";
+    const volCell = (o) => o.volume !== null ? cl(o.volume)
+      : o.clue && o.clue.volume ? { t: ar(o.clue.volume) + " 보도자료", cls: o.clue.volume === 1 ? "up" : o.clue.volume === -1 ? "down" : "" } : "—";
+    table(`${k}-fitems`, [{ t: "품목", l: 1 }, { t: "수출 금액" }, { t: "일한 날" }, { t: "하루 평균" }, { t: "값" }, { t: "양" }, { t: "무게(톤)" }, { t: "공장 생산" }, { t: "공장 출하" }, { t: "공장 재고" }, { t: "한 줄 요약", l: 1 }, { t: "쉽게 풀면", l: 1 }],
+      its.map((o) => { const fi = o.factory || {};
+        return { cells: [o.name, cl(o.raw), cl(o.wd), cl(o.daily), priceCell(o), volCell(o), o.ton === null || o.ton === undefined ? "—" : cl(o.ton),
+          cl(fi.생산), cl(fi.출하), cl(fi.재고), { t: o.oneline, cls: "flow" }, o.easy + (o.clue && o.clue.evidence.length ? ` [보도자료: ${o.clue.evidence.map((e) => `"…${e.text}…"`).join(" ")}]` : "")] }; }));
+
+    $(`#${k}-oneline`).replaceChildren(...its.map((o) => {
+      const t = o.main ? o.main.key : o.clue && (o.clue.price || o.clue.volume) ? "clue" : "daily";
+      return el("div", { class: "ol-row" }, el("span", { class: "ol-name", text: o.name }), el("span", { class: "ol-v " + cls(o.raw), text: pct(o.raw) }),
+        el("span", { class: "ol-t", text: o.oneline }));
+    }));
+    const sc = D.factors.semi_chart;
+    if (sc) chart(`c-${k}-fsemi`, { type: "line", data: { labels: sc.months.map(lab), datasets: [
+      ln("하루 평균 수출액", sc.하루수출액, c.fg), ln("값: D램(DDR5)", sc.DDR5, c.warn), ln("값: 낸드", sc.NAND, c.warn, [5, 4]), ln("추정한 양(D램 기준)", sc.추정물량, c.blue)] },
+      options: { interaction: { mode: "index", intersect: false } } });
+
+    // ③ 생산·출하·재고
+    const cur = S.current, fl = cur["flow_" + k];
+    const top = Object.entries(S.counts[k]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([x, v]) => `${x} ${v}개`).join(", ");
+    cards(`${k}-scards`, [
+      { tag: fl.tag, verdict: `광공업 전체 ${lab(cur.month)} · ${KW[k]} 대비`, title: fl.label, text: `만든 양 ${pct(cur["생산_" + k])} · 내보낸 양 ${pct(cur["출하_" + k])} · 창고 ${pct(cur["재고_" + k])}. ${fl.text}` },
+      { tag: "info", verdict: "업종별로 세어 보면", title: top, text: "아래 업종 표에서 업종마다 어떤 흐름인지 볼 수 있어요." },
+      { tag: "info", verdict: "재고율", title: `${n1(cur.재고율)}`, text: "재고율 = 창고에 남은 양 ÷ 내보낸 양. 오르면 파는 속도보다 쌓이는 속도가 빠르다는 뜻이에요." }]);
+    const sr = S.series.filter((x) => x["생산_" + k] !== null);
+    if (isM) {
+      $(`#${k}-slevel-h`).textContent = "광공업 생산·출하·재고 수준 (계절조정 지수)";
+      chart(`c-${k}-slevel`, { type: "line", data: { labels: sr.map((x) => lab(x.month)), datasets: [
+        ln("만든 양(생산)", sr.map((x) => x.생산), c.blue), ln("내보낸 양(출하)", sr.map((x) => x.출하), c.up), ln("창고(재고)", sr.map((x) => x.재고), c.down),
+        ln("재고율(오른쪽)", sr.map((x) => x.재고율), c.gray, [5, 4], "y1")] },
+        options: { interaction: { mode: "index", intersect: false }, scales: { y: { position: "left" }, y1: { position: "right", grid: { drawOnChartArea: false } } } } });
+      $(`#${k}-slevel-hint`).textContent = "파란 선(생산)이 초록 선(출하)보다 위로 멀어지고 빨간 선(재고)이 오르면, 만든 게 안 팔리고 쌓이는 중이에요.";
+    } else {
+      $(`#${k}-slevel-h`).textContent = "작년 같은 달보다 생산·출하·재고 (%)";
+      chart(`c-${k}-slevel`, { type: "bar", data: { labels: sr.map((x) => lab(x.month)), datasets: [
+        { label: "만든 양(생산)", data: sr.map((x) => x.생산_yoy), backgroundColor: c.blue },
+        { label: "내보낸 양(출하)", data: sr.map((x) => x.출하_yoy), backgroundColor: c.up },
+        { label: "창고(재고)", data: sr.map((x) => x.재고_yoy), backgroundColor: c.down }] },
+        options: { interaction: { mode: "index", intersect: false }, plugins: { tooltip: { callbacks: { footer: (x) => sr[x[0].dataIndex].flow_yoy.label } } }, scales: { y: { ticks: { callback: (v) => v + "%" } } } } });
+      $(`#${k}-slevel-hint`).textContent = "작년에 명절이 있던 달(예: 작년 10월 추석)은 올해 숫자가 크게 좋아 보이는 기저효과가 있어요.";
+    }
+    const sm = S.semi || [];
+    chart(`c-${k}-ssemi`, { type: "bar", data: { labels: sm.map((x) => lab(x.month)), datasets: [
+      { label: "만든 양(생산)", data: sm.map((x) => x["생산_" + k]), backgroundColor: c.blue },
+      { label: "창고(재고)", data: sm.map((x) => x["재고_" + k]), backgroundColor: c.down }] },
+      options: { plugins: { valueLabels: { on: true, fmt: (v) => pct(v) } }, scales: { y: { ticks: { callback: (v) => v + "%" } } } } });
+    itemDetails(k);
+    table(`${k}-smonths`, [{ t: "달", l: 1 }, { t: "만든 양" }, { t: "내보낸 양" }, { t: "창고" }, { t: "재고율" }, { t: "흐름", l: 1 }, { t: "풀이", l: 1 }],
+      [...S.series].reverse().filter((x) => x["생산_" + k] !== null).map((x) => { const f2 = x["flow_" + k];
+        return { cells: [lab(x.month), cl(x["생산_" + k]), cl(x["출하_" + k]), cl(x["재고_" + k]), n1(x.재고율), { t: f2.label, cls: "flow " + f2.tag }, f2.text] }; }));
+    const rows = S.industries.filter((x) => x["생산_" + k] !== null && x["생산_" + k] !== undefined).sort((a, b2) => (b2.weight || 0) - (a.weight || 0));
+    const big = rows.filter((x) => !["광업", "제조업"].includes(x.name)).slice(0, 12);
+    chart(`c-${k}-sind`, { type: "bar", data: { labels: big.map((x) => x.name), datasets: [
+      { label: "만든 양(생산)", data: big.map((x) => x["생산_" + k]), backgroundColor: c.blue },
+      { label: "내보낸 양(출하)", data: big.map((x) => x["출하_" + k]), backgroundColor: c.up },
+      { label: "창고(재고)", data: big.map((x) => x["재고_" + k]), backgroundColor: c.down }] },
+      options: { indexAxis: "y", interaction: { mode: "index", intersect: false },
+        plugins: { tooltip: { callbacks: { footer: (x) => big[x[0].dataIndex]["flow_" + k].label } } }, scales: { x: { ticks: { callback: (v) => v + "%" } } } } });
+    table(`${k}-sind`, [{ t: "업종", l: 1 }, { t: "만든 양" }, { t: "내보낸 양" }, { t: "창고" }, { t: "흐름", l: 1 }, { t: "풀이", l: 1 }],
+      S.industries.filter((x) => x["생산_" + k] !== null && x["생산_" + k] !== undefined).map((x) => { const f2 = x["flow_" + k];
+        const nm = (x.level === 2 ? "　　└ " : x.level === 1 ? "　└ " : "") + x.name;
+        return { _attrs: { class: "lv" + (x.level ?? 1) }, cells: [nm, cl(x["생산_" + k]), cl(x["출하_" + k]), cl(x["재고_" + k]), { t: f2.label, cls: "flow " + f2.tag },
+          f2.text + (k === "mom" && x.notes && x.notes.length ? ` [세부: ${x.notes.join("; ")}]` : "")] }; }));
   }
 
   R.semi = () => {

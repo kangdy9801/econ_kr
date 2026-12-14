@@ -389,6 +389,16 @@ function semiInventorySeries(pages, months) {
   return null;
 }
 
+// 본문 각주의 세부 품목(예: "* D램, 플래시메모리 등 메모리반도체 생산 감소")
+function industryDetails(pages) {
+  const out = [];
+  pages.forEach((t, pi) => t.split("\n").forEach((l) => {
+    const m = l.match(/^\s*\*{1,3}\s+(.{4,80}?(생산|출하|재고|판매|수입|공사실적)[^\n]{0,10}(증가|감소))\s*$/);
+    if (m && !/등에서\s*(증가|감소)/.test(m[1])) out.push({ page: pi + 1, text: m[1].replace(/\s+/g, " ").trim() });
+  }));
+  return out;
+}
+
 export function extractIndustry(pages) {
   const flat = squash(pages.slice(0, 3).join(""));
   const m = flat.match(/(\d{4})년(\d{1,2})월산업활동동향/);
@@ -432,6 +442,7 @@ export function extractIndustry(pages) {
     source: "국가데이터처 산업활동동향", year, month, months, tables, industry,
     semi_inventory: semiInventorySeries(pages, months),
     cli_components: components(bodyLines, months),
+    details: industryDetails(pages.slice(0, 12)),
     missing_tables: missing,
     warnings: missing.length ? [`산업활동 통계표 일부를 찾지 못했습니다: ${missing.join(", ")}`] : [],
   };
