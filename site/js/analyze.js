@@ -308,7 +308,12 @@ export function analyze(T, I, holidayTable, holidayExtra = {}, extra = {}) {
     warnings, created: new Date().toISOString(),
   };
   enrich(report, T, I);
-  return buildItemDetails(report, T, I);
+  buildItemDetails(report, T, I);
+  report.auto_ship.ship_analysis = shipAnalysis(report);
+  applyCauseLines(report);
+  report.industry_story = industryStories(report);
+  report.investor = investorNotes(report);
+  return report;
 }
 
 // =====================================================================
@@ -849,4 +854,224 @@ export function buildItemDetails(report, T, I) {
     return (b.weight || 0) - (a.weight || 0);
   });
   return report;
+}
+
+// =====================================================================
+// 품목 한 줄 판정: 가격 · 조업일수 · 물량 중 무엇 때문에 좋았나/나빴나
+// =====================================================================
+const UPV = { price: ["올랐지만", "올라"], volume: ["늘었지만", "늘어"] };
+function causeLine(kind, name, o, det, wdDiff) {
+  if (!o || o.raw === null || o.raw === undefined) return `${name}: 자료 없음`;
+  const N = josa(name, "은", "는"), raw = o.raw, daily = o.daily, good = raw > 0;
+  const tail = ` (${f(raw)}, 하루 평균 ${f(daily)})`;
+  const wdTxt = wdDiff ? `조업일수가 ${Math.abs(wdDiff)}일 ${wdDiff > 0 ? "많아서" : "적어서"}` : "";
+  if (!wdDiff) {
+    if (Math.abs(daily) < 1 && Math.abs(raw) >= 1.5) return `${N} 가격·물량이 거의 그대로라 실제로는 제자리예요.${tail}`;
+    if (raw * daily < 0) return `${N} 금액은 ${f(raw)}였지만 하루 평균으로는 ${f(daily)}라 실제로는 수출이 ${daily > 0 ? "좋았어요" : "나빴어요"}.${tail}`;
+  }
+  // 1) 조업일수 착시
+  if (wdDiff && Math.abs(daily) < 1 && Math.abs(raw) >= 1.5)
+    return `${N} 가격·물량은 거의 그대로이고, ${wdTxt} 수출이 ${good ? "늘어 보였을 뿐" : "줄어 보였을 뿐"} 실제로는 제자리예요.${tail}`;
+  if (wdDiff && raw * daily < 0)
+    return `${N} ${wdTxt} 수출이 ${good ? "늘어 보이지만" : "줄어 보이지만"}, 하루 평균으로는 ${f(daily)}라 실제로는 수출이 ${daily > 0 ? "좋았어요" : "나빴어요"}.${tail}`;
+  // 2) 원인 모으기 (+는 수출을 늘린 쪽)
+  const c = [];
+  const word = (k, v, num) => (k === "price" ? `가격이 ${num ? f(v) + " " : ""}${v > 0 ? "올라" : "내려"}` : `물량이 ${num ? f(v) + " " : ""}${v > 0 ? "늘어" : "줄어"}`);
+  const butWord = (k, v, num) => (k === "price" ? `가격은 ${num ? f(v) + " " : ""}${v > 0 ? "올랐지만" : "내렸지만"}` : `물량은 ${num ? f(v) + " " : ""}${v > 0 ? "늘었지만" : "줄었지만"}`);
+  if (o.price !== null && o.price !== undefined) c.push({ k: "price", v: o.price, size: Math.abs(o.parts.price ?? o.price), txt: word("price", o.price, 1), but: butWord("price", o.price, 1) });
+  else if (o.clue && (o.clue.price === 1 || o.clue.price === -1)) c.push({ k: "price", v: o.clue.price, size: 50, txt: `가격(단가)이 ${o.clue.price > 0 ? "올라" : "내려"}`, but: `가격(단가)은 ${o.clue.price > 0 ? "올랐지만" : "내렸지만"}` });
+  if (o.volume !== null && o.volume !== undefined) c.push({ k: "volume", v: o.volume, size: Math.abs(o.parts.volume ?? o.volume), txt: word("volume", o.volume, 1), but: butWord("volume", o.volume, 1) });
+  else if (o.clue && (o.clue.volume === 1 || o.clue.volume === -1)) c.push({ k: "volume", v: o.clue.volume, size: 50, txt: `물량이 ${o.clue.volume > 0 ? "늘어" : "줄어"}`, but: `물량은 ${o.clue.volume > 0 ? "늘었지만" : "줄었지만"}` });
+  // 세부 품목(작년 대비만): 가장 크게 움직인 세부
+  if (kind === "yoy" && det) {
+    const rows = det.groups.filter((g) => g.kind === "split").flatMap((g) => g.rows).filter((r) => r.contrib !== null && !r.derived);
+    const same = rows.filter((r) => Math.sign(r.contrib) === Math.sign(raw)).sort((a, b) => Math.abs(b.contrib) - Math.abs(a.contrib))[0];
+    const opp = rows.filter((r) => Math.sign(r.contrib) === -Math.sign(raw)).sort((a, b) => Math.abs(b.contrib) - Math.abs(a.contrib))[0];
+    if (same) c.push({ k: "sub", v: same.yoy, size: Math.abs(same.contrib), txt: `${same.name} 수출이 ${f(same.yoy)} ${same.yoy > 0 ? "늘어" : "줄어"}`, sub: true });
+    if (opp && Math.abs(opp.contrib) >= 2) c.push({ k: "sub", v: opp.yoy, size: Math.abs(opp.contrib), txt: "", but: `${opp.name}은(는) ${f(opp.yoy)} ${opp.yoy > 0 ? "늘었지만" : "줄었지만"}`.replace(/([가-힣A-Za-z]+)은\(는\)/, (_, w) => josa(w, "은", "는")), sub: true, opp: true });
+  }
+  // 물량 정보가 없으면 공장 출하를 물량 대신 사용(같은 방향일 때만)
+  if (!c.some((x) => x.k === "volume") && o.factory && o.factory.출하 !== null && o.factory.출하 !== undefined && Math.sign(o.factory.출하) === Math.sign(daily) && Math.abs(o.factory.출하) >= 1)
+    c.push({ k: "volume", v: o.factory.출하, size: 10, txt: `물량(공장 출하 ${f(o.factory.출하)})이 ${o.factory.출하 > 0 ? "늘어" : "줄어"}`, but: "" });
+  const pri = (x) => (x.k === "price" || x.k === "volume") && !/공장 출하/.test(x.txt) ? 0 : x.k === "sub" ? 1 : 2;
+  const pushing = c.filter((x) => !x.opp && x.txt && Math.sign(x.v) === Math.sign(raw)).sort((a, b) => pri(a) - pri(b) || b.size - a.size);
+  const against = c.filter((x) => x.but && (x.opp || (Math.sign(x.v) === -Math.sign(raw) && x.size >= 1))).sort((a, b) => b.size - a.size);
+  // 조업일수가 큰 몫이면 함께 언급
+  const wdBig = wdDiff && Math.sign(wdDiff) === Math.sign(raw) && Math.abs(o.parts.wd || 0) >= Math.abs(raw) * 0.35;
+  const parts = [];
+  if (against.length) parts.push(against[0].but);
+  const main = pushing.slice(0, 2).map((x) => x.txt);
+  if (wdBig) main.push(main.length ? `조업일수도 ${Math.abs(wdDiff)}일 ${wdDiff > 0 ? "많아" : "적어"}` : `조업일수가 ${Math.abs(wdDiff)}일 ${wdDiff > 0 ? "많은 덕이 크고" : "적은 탓이 크고"}, 하루 평균으로도 ${f(daily)} ${daily > 0 ? "늘어" : "줄어"}`);
+  if (!main.length) main.push(`하루 평균으로도 ${f(daily)}${daily > 0 ? " 늘어" : " 줄어"}`);
+  parts.push(main.join(", "));
+  const notes = [];
+  if (wdDiff && !wdBig) notes.push(Math.sign(wdDiff) !== Math.sign(raw)
+    ? `조업일수가 ${Math.abs(wdDiff)}일 ${wdDiff > 0 ? "많아서 그나마 덜 줄어든 거예요" : "적어서 덜 늘어난 거예요"}`
+    : `조업일수(${wdDiff > 0 ? "+" : ""}${wdDiff}일) 영향은 작아요`);
+  if (!pushing.length) notes.push("가격·물량을 나눌 숫자는 보도자료에 없어요");
+  return `${N} ${parts.join(" ")} 수출이 ${good ? "좋았어요" : "나빴어요"}.${tail}${notes.length ? " " + notes.join(" · ") + "." : ""}`;
+}
+
+function shipLine(k, o, sa, wdDiff) {
+  const good = o.raw > 0, d = wdDiff;
+  const same = d && Math.sign(d) === Math.sign(o.raw);
+  const days = !d ? "수출일수는 같았고" : same ? `수출일수도 ${Math.abs(d)}일 ${d > 0 ? "많았지만 그 효과(" + f(o.wd) + ")는 작고" : "적었지만 그 효과(" + f(o.wd) + ")는 작고"}` : `수출일수는 ${Math.abs(d)}일 ${d > 0 ? "많았는데도" : "적었는데도"}`;
+  const why = good ? "인도한 배가 많아" : "인도한 배가 적어";
+  const r3 = sa && sa.r3yoy !== null ? (Math.sign(sa.r3yoy) !== Math.sign(o.raw) ? ` 다만 최근 3개월 합은 작년보다 ${f(sa.r3yoy)}라 흐름은 ${sa.r3yoy > 0 ? "괜찮아요" : "아직 약해요"}.` : ` 최근 3개월 합도 작년보다 ${f(sa.r3yoy)}예요.`) : "";
+  return `선박은 ${days} ${why} 수출이 ${good ? "좋았어요" : "나빴어요"}. (${f(o.raw)}, 하루 평균 ${f(o.daily)}) 배는 인도하는 날 한 번에 잡혀서 일수보다 인도 일정이 결정해요.${r3}`;
+}
+
+export function applyCauseLines(report) {
+  const tr = report.trade, ms = tr.months, wd = tr.workdays;
+  const wdDiff = { mom: wd[ms[12]].used - wd[ms[11]].used, yoy: wd[ms[12]].used - wd[ms[0]].used };
+  const dets = Object.fromEntries((report.item_details || []).map((d) => [d.name, d]));
+  const sa = report.auto_ship.ship_analysis;
+  for (const k of ["mom", "yoy"]) for (const o of report.factors[k].items) {
+    // 조업일수는 선박에서만 따져요(배는 인도하는 날 한 번에 잡혀서)
+    o.oneline = o.name === "선박" ? shipLine(k, o, sa, wdDiff[k]) : causeLine(k, o.name, o, dets[o.name], 0);
+    if (dets[o.name]) dets[o.name].oneline[k] = o.oneline;
+  }
+  return report;
+}
+
+// =====================================================================
+// 선박: 조업일수(수출일수)와 인도 시점
+// =====================================================================
+function corr(a, b) {
+  const n = a.length, ma = a.reduce((s, x) => s + x, 0) / n, mb = b.reduce((s, x) => s + x, 0) / n;
+  let sab = 0, sa = 0, sb = 0;
+  for (let i = 0; i < n; i++) { sab += (a[i] - ma) * (b[i] - mb); sa += (a[i] - ma) ** 2; sb += (b[i] - mb) ** 2; }
+  return sa && sb ? sab / Math.sqrt(sa * sb) : null;
+}
+export function shipAnalysis(report) {
+  const tr = report.trade, ms = tr.months, sh = tr.items.find((i) => i.name === "선박");
+  if (!sh) return null;
+  const amt = sh.amount.map((v) => v / 100), wd = ms.map((m) => tr.workdays[m].used);
+  const daily = amt.map((v, i) => v / wd[i]);
+  const ago = amt.map((v, i) => (sh.yoy_series[i] !== null && sh.yoy_series[i] > -100 ? v / (1 + sh.yoy_series[i] / 100) : null));
+  const sum = (a) => a.reduce((s, x) => s + x, 0);
+  const last3 = amt.slice(-3), prev3 = amt.slice(-6, -3), ago3 = ago.slice(-3);
+  const r3yoy = ago3.every((x) => x) ? pctOf(sum(last3) / sum(ago3)) : null;
+  const r3prev = pctOf(sum(last3) / sum(prev3));
+  const rc = corr(amt, wd);
+  const swings = ms.slice(-6).map((m, i) => ({ month: m, amount: r1(amt[amt.length - 6 + i]), yoy: sh.yoy_series[sh.yoy_series.length - 6 + i], mom: i === 0 ? null : pctOf(amt[amt.length - 6 + i] / amt[amt.length - 7 + i]), wd: wd[wd.length - 6 + i] }));
+  const cur = ms[12], prev = ms[11], ago0 = ms[0];
+  const avgAbsMom = r1(swings.slice(1).reduce((s, x) => s + Math.abs(x.mom), 0) / (swings.length - 1));
+  const rTxt = rc === null ? "—" : Math.abs(rc) < 0.3 ? "거의 관계가 없어요" : Math.abs(rc) < 0.6 ? "약하게만 관계가 있어요" : "꽤 관계가 있어요";
+  const texts = [
+    { tag: "info", title: "배는 '인도하는 날' 한 번에 수출로 잡혀요", text: "자동차처럼 매일 조금씩 실어 보내는 게 아니라, 다 만든 배를 주인에게 넘겨주는 날(인도일) 배 한 척 값이 통째로 수출로 잡혀요. 그래서 조업일수(수출일수)가 하루 많아도 그달 넘겨줄 배가 없으면 수출이 줄고, 큰 배 한두 척이 몰리면 확 늘어요." },
+    { tag: Math.sign(sh.mom) === Math.sign(tr.workdays[cur].used - tr.workdays[prev].used) ? "info" : "warn", title: `지난달 대비: 수출일수 ${tr.workdays[prev].used}일 → ${tr.workdays[cur].used}일, 선박 수출 ${f(sh.mom)}`,
+      text: `수출일수는 ${r1(tr.workdays[cur].used - tr.workdays[prev].used)}일 ${tr.workdays[cur].used >= tr.workdays[prev].used ? "늘었는데" : "줄었는데"} 선박 수출은 ${n1k(amt[11])} → ${n1k(amt[12])}억 달러(${f(sh.mom)})예요. 하루 평균으로 나누면 ${f(sh.mom_daily)}. ${Math.sign(sh.mom) !== Math.sign(tr.workdays[cur].used - tr.workdays[prev].used) ? "일수와 반대로 움직였으니 일수가 아니라 인도 일정 때문이에요." : "방향은 같지만 크기 차이가 커서 인도 일정 영향이 더 커요."}` },
+    { tag: sh.yoy > 0 ? "ok" : "bad", title: `작년 대비: 수출일수 ${tr.workdays[ago0].used}일 → ${tr.workdays[cur].used}일, 선박 수출 ${f(sh.yoy)}`,
+      text: `일수 차이는 ${r1(tr.workdays[cur].used - tr.workdays[ago0].used)}일(약 ${f(pctOf(tr.workdays[cur].used / tr.workdays[ago0].used))})뿐인데 수출은 ${f(sh.yoy)}. ${sh.note ? sh.note.headline.replace(/\s+/g, " ") : ""}` },
+    { tag: "info", title: `최근 13개월: 선박 수출과 수출일수의 상관계수 ${rc === null ? "—" : rc.toFixed(2)}`, text: `1에 가까울수록 '일수가 많으면 수출도 많다'는 뜻인데, 선박은 ${rTxt}. 최근 6개월 달마다 평균 ${avgAbsMom}%씩 출렁였어요: ${swings.slice(1).map((x) => `${label(x.month)} ${f(x.mom)}`).join(", ")}.` },
+    { tag: r3yoy > 0 ? "ok" : "bad", title: `그래서 3개월 합으로 봐요: ${label(ms[10])}~${label(cur)} ${n1k(sum(last3))}억 달러`, text: `작년 같은 3개월보다 ${f(r3yoy)}, 바로 앞 3개월(${label(ms[7])}~${label(ms[9])})보다 ${f(r3prev)}. 한 달 숫자보다 이 흐름이 조선 업황을 더 잘 보여줘요.` },
+  ];
+  return { amount: amt.map(r1), workdays: wd, daily: daily.map((x) => r1(x * 10) / 10), corr: rc === null ? null : r1(rc * 100) / 100, r3yoy, r3prev, sum3: r1(sum(last3)), swings, texts };
+}
+const n1k = (x) => (Math.round(x * 10) / 10).toLocaleString("ko-KR");
+
+// =====================================================================
+// 산업활동: 지난달 대비는 '가게 vs 공장'(휴일 효과) 공식으로, 작년 대비는 그대로
+// =====================================================================
+function movers(ind, sign) {
+  const skip = ["총지수", "광업", "제조업", "전자·통신", "전기·가스업"];
+  return Object.entries(ind.industry).filter(([n, v]) => !skip.includes(n) && v["생산_mom"] !== null && Math.sign(v["생산_mom"]) === sign)
+    .sort((a, b) => Math.abs(b[1]["생산_mom"] * b[1]["생산가중치"]) - Math.abs(a[1]["생산_mom"] * a[1]["생산가중치"])).slice(0, 3).map(([n, v]) => `${n} ${f(v["생산_mom"])}`).join(", ");
+}
+function rowOf(ind, name) { return ind.rows.find((r) => r.name === name) || { mom: {}, yoy: {} }; }
+export function industryStories(report) {
+  const ind = report.industry, cal = report.calendar, ms = ind.months, cur = ms[ms.length - 1], prev = ms[ms.length - 2];
+  const g = (n, k) => rowOf(ind, n)[k][cur];
+  const F = g("광공업생산", "mom"), S = g("소매판매", "mom"), SV = g("서비스업생산", "mom"), INV = g("설비투자", "mom"), CON = g("건설기성", "mom");
+  const pM = cal[prev].major, cM = cal[cur].major, fdP = cal[prev].factory_days, fdC = cal[cur].factory_days;
+  const fPrev = rowOf(ind, "광공업생산").mom[prev], sPrev = rowOf(ind, "소매판매").mom[prev];
+  let expF = 0, expS = 0, why = "";
+  if (pM.length && !cM.length) { expF = 1; expS = -1; why = `지난달(${label(prev)})에 ${pM.join("·")} 연휴가 있었어요. 연휴엔 공장은 쉬고(생산↓) 가게는 붐벼요(판매↑). 그래서 이번 달엔 공장은 다시 돌아 늘고(↑), 가게는 명절 특수가 끝나 줄어드는(↓) 게 '정상'이에요.`; }
+  else if (cM.length && !pM.length) { expF = -1; expS = 1; why = `이번 달(${label(cur)})에 ${cM.join("·")} 연휴가 있어요. 공장은 쉬어서 생산이 줄고(↓), 가게는 장보기로 판매가 느는(↑) 게 '정상'이에요.`; }
+  else why = `두 달 모두 ${pM.length ? "명절이 있어" : "큰 명절이 없어"} 휴일 효과는 크지 않아요(공장 가동일 ${fdP}일 → ${fdC}일). 그래서 이번 숫자는 대부분 '진짜 변화'로 읽어요.`;
+  const judge = (exp, act, who) => {
+    if (!exp) return `${who} ${f(act)}`;
+    const ok = Math.sign(act) === exp;
+    return `${who} ${f(act)} → ${ok ? "예상대로(휴일 효과)" : "예상과 반대(휴일 효과로 설명 안 되는 진짜 변화)"}`;
+  };
+  const momLines = [
+    { tag: "info", title: "읽는 공식: 가게와 공장은 휴일에 반대로 움직여요", text: why },
+    { tag: expF && Math.sign(F) !== expF ? "bad" : F >= 0 ? "ok" : "warn", title: `공장(광공업생산) ${f(F)}`, text: `${judge(expF, F, "공장")}. 지난달엔 ${f(fPrev)}였어요. ${expF === 1 && F < 0 ? `명절이 끝나 공장이 다시 돌았는데도 생산이 줄었어요. 휴일 탓이 아니라 실제로 일감이 줄어든 거예요(${movers(ind, -1)}).` : expF === -1 && F > 0 ? `명절인데도 생산이 늘었어요. 그만큼 일감이 많다는 뜻이에요(${movers(ind, 1)}).` : !expF ? `가장 크게 ${F < 0 ? "끌어내린" : "끌어올린"} 업종: ${movers(ind, Math.sign(F) || 1)}.` : ""}` },
+    { tag: expS && Math.sign(S) === expS ? "info" : S >= 0 ? "ok" : "bad", title: `가게(소매판매) ${f(S)}`, text: `${judge(expS, S, "가게")}. 지난달엔 ${f(sPrev)}였어요. ${expS === -1 && S < 0 ? "명절 장보기가 끝난 되돌림이라 어느 정도는 자연스러워요. 다만 최근 3개월 누적 " + f(rowOf(ind, "소매판매").cum3) + "이라 되돌림만으로 보기엔 약해요." : ""}` },
+  ];
+  if (expF && expS) {
+    const opp = Math.sign(F) !== Math.sign(S);
+    momLines.push({ tag: opp ? "info" : "warn", title: opp ? "가게와 공장이 반대로 움직였어요(공식대로)" : "가게와 공장이 같이 줄었어요(공식과 달라요)",
+      text: opp ? "휴일 효과로 설명되는 움직임이에요. 두 달을 합쳐 보면 실제 흐름이 보여요." : `휴일 공식대로라면 하나는 늘어야 하는데 둘 다 ${F < 0 ? "줄었어요" : "늘었어요"}. 경기가 전반적으로 ${F < 0 ? "식고" : "좋아지고"} 있다는 신호로 읽어요.` });
+  }
+  const sub = ["도소매", "숙박음식", "내구재", "준내구재", "비내구재", "대형마트", "백화점"].map((n) => `${n} ${f(g(n, "mom"))}`).join(", ");
+  momLines.push({ tag: SV >= 0 ? "ok" : "warn", title: `가게 쪽 세부: 서비스업 ${f(SV)}`, text: `${sub}. 명절 뒤엔 숙박음식·대형마트가 특히 줄기 쉬워요.` });
+  momLines.push({ tag: INV + CON >= 0 ? "ok" : "warn", title: `투자: 설비 ${f(INV)}, 건설 ${f(CON)}`, text: "투자는 휴일 영향을 적게 받아요. 공장 기계를 사는 설비투자가 줄면 앞으로 생산 계획도 조심스럽다는 뜻이에요." });
+  momLines.push({ tag: "info", title: "명절 효과를 지우는 방법: 3개월 누적", text: `광공업생산 ${f(rowOf(ind, "광공업생산").cum3)}, 소매판매 ${f(rowOf(ind, "소매판매").cum3)}, 설비투자 ${f(rowOf(ind, "설비투자").cum3)}, 건설기성 ${f(rowOf(ind, "건설기성").cum3)}. 명절이 낀 달과 낀 다음 달을 함께 묶으면 휴일 효과가 상쇄돼요.` });
+  // 작년 대비: 휴일 공식 없이 그대로
+  const y = (n) => g(n, "yoy");
+  const yoyLines = [
+    { tag: y("광공업생산") >= 0 ? "ok" : "bad", title: `공장(광공업생산) 작년보다 ${f(y("광공업생산"))}`, text: `제조업생산 ${f(y("제조업생산"))}, 출하 ${f(y("광공업출하"))}, 재고 ${f(y("제조업재고"))}. 만든 양이 파는 양보다 더 늘어 재고도 함께 늘었어요.` },
+    { tag: y("소매판매") >= 0 ? "ok" : "bad", title: `가게(소매판매) 작년보다 ${f(y("소매판매"))}`, text: `내구재 ${f(y("내구재"))}, 준내구재 ${f(y("준내구재"))}, 비내구재 ${f(y("비내구재"))}, 대형마트 ${f(y("대형마트"))}, 백화점 ${f(y("백화점"))}. 공장은 크게 늘었는데 가게는 줄어 '수출은 좋고 내수는 약한' 모습이에요.` },
+    { tag: y("서비스업생산") >= 0 ? "ok" : "bad", title: `서비스업 작년보다 ${f(y("서비스업생산"))}`, text: `도소매 ${f(y("도소매"))}, 숙박음식 ${f(y("숙박음식"))}.` },
+    { tag: y("설비투자") >= 0 ? "ok" : "bad", title: `투자: 설비 ${f(y("설비투자"))}, 건설 ${f(y("건설기성"))}`, text: y("설비투자") >= 0 ? "작년보다 기업들이 기계·설비에 쓰는 돈이 늘었어요. 앞으로 만들 수 있는 양(생산 능력)이 커진다는 뜻이에요." : "작년보다 기계·설비에 쓰는 돈이 줄었어요. 기업들이 앞으로를 조심스럽게 본다는 뜻이에요." },
+  ];
+  return { mom: momLines, yoy: yoyLines, expected: { factory: expF, store: expS } };
+}
+
+// =====================================================================
+// 한눈에: 투자자가 알아야 할 것
+// =====================================================================
+export function investorNotes(report) {
+  const out = [], tr = report.trade, ind = report.industry, F = report.factors, im = report.industry_month;
+  const semi = tr.items.find((i) => i.name === "반도체");
+  const fy = F.yoy.total, fm = F.mom.total;
+  // 1. 수출의 질
+  out.push({ tag: fy.main && fy.main.key === "price" ? "warn" : "ok", title: `수출 ${f(fy.raw)}: ${fy.main ? fy.main.name.replace(/\(.*\)/, "") : "여러 요인"}이 끌어올린 수출`,
+    text: `작년보다 하루에 실어 보낸 무게는 ${f(fy.ton_daily)}로 거의 그대로인데 1톤당 값이 ${f(fy.price_per_ton)} 뛰었어요. 많이 팔아서가 아니라 '비싸게 팔아서' 늘어난 수출이에요.`,
+    watch: "가격(특히 메모리 값)이 꺾이면 수출 증가율도 빠르게 줄 수 있어요." });
+  // 2. 쏠림
+  if (semi) out.push({ tag: semi.share > 40 ? "warn" : "info", title: `반도체가 수출의 ${semi.share}%`, text: `반도체 ${f(semi.yoy)}, 컴퓨터(SSD) ${f((tr.items.find((i) => i.name === "컴퓨터") || {}).yoy)}. AI·데이터센터 수요가 한국 수출을 끌고 있어요.`, watch: "한 품목에 쏠려 있어 반도체 경기가 곧 한국 수출 경기예요." });
+  // 3. 메모리 가격 + 반도체 재고
+  const s = report.semi, inv = ind.semi_inventory || {}, invM = Object.keys(inv);
+  let up = 0; for (let i = invM.length - 1; i >= 0 && inv[invM[i]]["재고_mom"] > 0; i--) up++;
+  const si = ind.industry["반도체"] || {};
+  out.push({ tag: (s.nand_mom ?? 0) < 0 || up >= 3 ? "bad" : "info", title: `메모리 값과 반도체 창고: D램 ${f(s.ddr5_mom)}, 낸드 ${f(s.nand_mom)} (지난달 대비)`,
+    text: `반도체 재고가 ${up}개월 연속 늘어 ${label(im)}엔 지난달보다 ${f(si["재고_mom"])}, 작년보다 ${f(si["재고_yoy"])}. 같은 달 생산은 ${f(si["생산_mom"])}, 출하는 ${f(si["출하_mom"])}로 덜 팔려서 쌓이는 모습이에요.`,
+    watch: "재고가 쌓이면서 값이 내려가기 시작하면(낸드가 먼저 하락) 반도체 사이클이 꺾이는 신호일 수 있어요." });
+  // 4. 제조업 재고율
+  const ir = ind.inventory_ratio || {}, irv = Object.values(ir), irc = ir[im];
+  if (irc) out.push({ tag: irc >= Math.max(...irv) ? "bad" : "info", title: `제조업 재고율 ${irc}${irc >= Math.max(...irv) ? " (최근 14개월 중 가장 높음)" : ""}`,
+    text: "재고율 = 창고에 남은 양 ÷ 내보낸 양. 높아질수록 만든 것보다 덜 팔린다는 뜻이에요.", watch: "재고율이 계속 오르면 기업들이 생산을 줄이고(감산), 이는 실적·고용 둔화로 이어질 수 있어요." });
+  // 5. 공장·가게
+  const st = report.industry_story;
+  if (st) { const fF = rowOf(ind, "광공업생산").mom[im], sS = rowOf(ind, "소매판매").mom[im];
+    const ex = st.expected, both = fF < 0 && sS < 0;
+    const t = ex.factory === 1 ? "명절 다음 달이라 공장은 다시 늘고 가게는 줄어야 '정상'인데, " : ex.factory === -1 ? "명절 달이라 공장은 줄고 가게는 늘어야 '정상'인데, " : "휴일 효과가 없는 달이라 숫자 그대로 읽으면, ";
+    out.push({ tag: both ? "bad" : "info", title: `공장 ${f(fF)} · 가게 ${f(sS)} (지난달 대비)`, text: t + (both ? "둘 다 줄었어요. 휴일로 설명되지 않는 실제 둔화예요." : `공장 ${fF >= 0 ? "↑" : "↓"}, 가게 ${sS >= 0 ? "↑" : "↓"}예요.`) + ` 소매판매 3개월 누적 ${f(rowOf(ind, "소매판매").cum3)}.`,
+      watch: "내수(소매판매)가 계속 약하면 유통·소비재 업종 실적에 부담이에요." }); }
+  // 6. 경기지수
+  const cli = ind.cli, cm = Object.keys(cli); let down = 0; for (let i = cm.length - 1; i >= 0 && cli[cm[i]]["선행_diff"] < 0; i--) down++;
+  const cc = cli[im];
+  if (cc) out.push({ tag: cc["선행_diff"] < 0 ? "warn" : "ok", title: `경기지수: 지금(동행) ${cc["동행"]} ${f(cc["동행_diff"], "p")}, 앞으로(선행) ${cc["선행"]} ${f(cc["선행_diff"], "p")}`,
+    text: `선행지수가 ${down}개월 연속 ${down ? "하락" : "상승"}했어요. 둘 다 100보다 위라 아직 경기 수준은 괜찮지만 방향은 ${cc["선행_diff"] < 0 ? "아래로" : "위로"} 꺾였어요.`, watch: "선행지수 하락이 3개월 넘게 이어지면 경기 고점을 지났다는 해석이 많아져요." });
+  // 7. 심리
+  const se = report.extra && report.extra.sentiment;
+  if (se && se.length) out.push({ tag: se.every((x) => x["현재"] < x["이전"]) ? "warn" : "info", title: "체감(심리)지수", text: se.map((x) => `${x["지표"].replace(/\(.*\)/, "")} ${x["이전"]}→${x["현재"]}`).join(", ") + ".", watch: report.extra.sentiment_note || "" });
+  // 8. 기회·위험 품목
+  const dets = report.item_details || [];
+  const subs = dets.flatMap((d) => d.groups.filter((g) => g.kind === "split").flatMap((g) => g.rows.filter((r) => !r.derived).map((r) => ({ name: `${d.name}>${r.name}`, yoy: r.yoy, size: r.cur }))));
+  const items = tr.items.map((i) => ({ name: i.name, yoy: i.yoy, size: i.cur / 100 }));
+  const all = [...items, ...subs].filter((x) => x.size >= 3);
+  const hasSub = (n) => all.some((x) => x.name.startsWith(n + ">"));
+  const best = all.filter((x) => x.yoy > 0 && !(x.name.indexOf(">") < 0 && hasSub(x.name) && all.some((y) => y.name.startsWith(x.name + ">") && y.yoy > x.yoy))).sort((a, b) => b.yoy - a.yoy).slice(0, 5);
+  const worst = all.filter((x) => x.yoy < 0).sort((a, b) => a.yoy - b.yoy).slice(0, 5);
+  out.push({ tag: "ok", title: "강한 곳(작년 대비)", text: best.map((x) => `${x.name.replace(">", " › ")} ${f(x.yoy)}`).join(", ") + ".", watch: "수요가 구조적으로 늘어나는 곳인지(예: AI·데이터센터), 값이 올라서·작년이 낮아서 늘어난 건지 나눠 봐요." });
+  out.push({ tag: "bad", title: "약한 곳(작년 대비)", text: worst.map((x) => `${x.name.replace(">", " › ")} ${f(x.yoy)}`).join(", ") + ".", watch: "일시적(작년 기저효과·인도 시점)인지, 추세적(내연기관차 감소 등)인지 나눠 봐요." });
+  // 9. 가격 의존 품목
+  const priceLed = F.yoy.items.filter((o) => o.main && o.main.key === "price").map((o) => o.name);
+  if (priceLed.length) out.push({ tag: "warn", title: `값이 끌어올린 품목: ${priceLed.join(", ")}`, text: "이 품목들은 양보다 가격 덕에 수출이 늘었어요. 석유제품·석유화학은 유가, 반도체는 메모리 값에 달려 있어요.", watch: (() => { const oil = dets.flatMap((d) => d.groups.filter((g) => g.kind === "price").flatMap((g) => g.rows)).find((p) => p.name === "원유");
+      return (oil && oil.from_peak !== null && oil.from_peak < 0 ? `유가는 ${oil.peak.label} 고점보다 ${f(oil.from_peak)} 내려왔어요. ` : "") + "가격이 빠지면 이 품목들의 수출도 같이 줄 수 있어요."; })() });
+  return out;
 }

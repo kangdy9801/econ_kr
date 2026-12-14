@@ -107,6 +107,9 @@
       `${lab(D.trade_month)} 수출은 ${n1(t.cur)}억 달러(작년 대비 ${pct(t.yoy)}), ${lab(D.industry_month)} 전산업생산은 지난달 대비 ` +
       `${pct(ind.rows[0].mom[D.industry_month])}. 카드를 누르면 해당 탭으로 갑니다.`;
     cards("home-cards", D.cards, true);
+    const inv = D.investor || [];
+    $("#home-inv").replaceChildren(...inv.map((t) => el("div", { class: "inv " + t.tag }, el("div", { class: "inv-t", text: t.title }), el("p", { text: t.text }),
+      t.watch ? el("p", { class: "inv-w" }, el("b", { text: "체크할 것 " }), t.watch) : null)));
     const wd = D.trade.workdays, ms = D.trade.months;
     const cur = ms[ms.length - 1], prev = ms[ms.length - 2], ago = ms[0];
     const cal = D.calendar, im = D.industry_month;
@@ -332,7 +335,7 @@
   const KW = { mom: "지난달", yoy: "작년 같은 달" };
   const EASY_HTML = (k) => `
     <nav class="subtabs" id="${k}-subtabs">
-      <button data-sub="wd">일한 날</button><button data-sub="factor">수출 요인</button><button data-sub="items">품목 세부</button><button data-sub="stock">생산·출하·재고</button><button data-sub="detail">지표·품목·지역</button>
+      <button data-sub="wd">일한 날</button><button data-sub="factor">수출 요인</button><button data-sub="items">품목 세부</button><button data-sub="ind">산업활동(가게·공장)</button><button data-sub="stock">생산·출하·재고</button><button data-sub="detail">지표·품목·지역</button>
     </nav>
     <div class="sub" data-sub="wd">
     <h2 class="sec">① 일한 날(조업일수) — 명절·휴일부터 따져 봐요</h2>
@@ -341,7 +344,7 @@
     </div>
     <div class="sub" data-sub="factor" hidden>
     <h2 class="sec">② 수출은 왜 변했나: 일한 날 · 값(가격) · 양(물량) · 무게(톤)</h2>
-    <div class="box"><h2>품목 한 줄 요약</h2><div class="oneline" id="${k}-oneline"></div></div>
+    <div class="box"><h2>품목 한 줄 요약: 가격 · 조업일수 · 물량 중 무엇 때문이었나</h2><p class="hint">'물량(공장 출하 ○%)'은 보도자료에 물량 숫자가 없을 때 산업활동동향의 공장 출하(한 달 앞선 달)로 물량을 어림한 거예요.</p><div class="oneline" id="${k}-oneline"></div></div>
     <div class="box"><h2>수출 변화를 조각으로 나누기</h2><div class="chart"><canvas id="c-${k}-fparts"></canvas></div><p class="hint" id="${k}-fparts-hint"></p></div>
     <div class="box"><h2>4가지 비교표: 일한 날 · 값 · 양 · 무게</h2><div class="scroll"><table class="tbl" id="${k}-ftable"></table></div></div>
     <div class="cards" id="${k}-fcards"></div>
@@ -358,6 +361,11 @@
     <div class="box"><h2>가격 한눈에: 품목별 가격이 얼마나 변했나</h2><div class="chart"><canvas id="c-${k}-pall"></canvas></div>
       <p class="hint">보도자료에 실린 가격을 '처음 시점 → 지금'으로 비교했어요. 시점은 가격마다 달라요(막대에 마우스를 올리면 나와요). 품목을 펼치면 가격마다 그래프가 있어요.</p></div>
     <div id="${k}-dt"></div>
+    </div>
+    <div class="sub" data-sub="ind" hidden>
+    <h2 class="sec" id="${k}-ind-h"></h2>
+    <div class="cards one" id="${k}-indstory"></div>
+    <div class="box"><h2 id="${k}-sf2-h"></h2><div class="chart"><canvas id="c-${k}-sf2"></canvas></div><p class="hint" id="${k}-sf2-hint"></p></div>
     </div>
     <div class="sub" data-sub="stock" hidden>
     <h2 class="sec">③ 공장 창고: 만든 것(생산) → 내보낸 것(출하) → 남은 것(재고)</h2>
@@ -478,6 +486,19 @@
     }));
   }
 
+  function indStory(k) {
+    const st = D.industry_story; if (!st) return;
+    const c = C(), isM = k === "mom";
+    $(`#${k}-ind-h`).textContent = isM ? "산업활동 지난달 대비: 휴일엔 가게와 공장이 반대로 움직여요" : "산업활동 작년 대비: 숫자 그대로 읽기";
+    cards(`${k}-indstory`, st[k].map((t) => ({ tag: t.tag, verdict: t.title, text: t.text })));
+    const sf = D.industry.store_factory;
+    $(`#${k}-sf2-h`).textContent = isM ? "공장 vs 가게 (지난달 대비, 명절 달 표시)" : "공장 vs 가게 (작년 대비)";
+    chart(`c-${k}-sf2`, { type: "bar", data: { labels: sf.map((r) => r.label + (r.major.length ? ` [${r.major.join("·")}]` : "")),
+      datasets: [{ label: "공장(광공업생산)", data: sf.map((r) => r["factory_" + k]), backgroundColor: c.blue }, { label: "가게(소매판매)", data: sf.map((r) => r["store_" + k]), backgroundColor: c.warn }] },
+      options: { plugins: { valueLabels: { on: true, fmt: (v) => pct(v) } }, scales: { y: { ticks: { callback: (v) => v + "%" } } } } });
+    $(`#${k}-sf2-hint`).textContent = isM ? "명절 달엔 공장(파랑)↓ 가게(주황)↑, 그 다음 달엔 반대가 '정상'이에요. 공식과 다르게 움직인 달이 진짜 변화예요." : "작년 대비는 휴일 공식 없이 숫자 그대로 봐요.";
+  }
+
   function easySections(k) {
     const F = D.factors && D.factors[k], S = D.stock;
     if (!F || !S) { $(`#${k}-wd`).replaceChildren(el("p", { text: "예전에 저장된 결과라 이 부분이 없어요. 이 달의 PDF 두 개를 다시 올려 분석해 주세요." })); return; }
@@ -546,8 +567,10 @@
 
     $(`#${k}-oneline`).replaceChildren(...its.map((o) => {
       const t = o.main ? o.main.key : o.clue && (o.clue.price || o.clue.volume) ? "clue" : "daily";
-      return el("div", { class: "ol-row" }, el("span", { class: "ol-name", text: o.name }), el("span", { class: "ol-v " + cls(o.raw), text: pct(o.raw) }),
-        el("span", { class: "ol-t", text: o.oneline }));
+      const m = o.oneline.match(/^(.*?(?:좋았어요|나빴어요|제자리예요)\.)(.*)$/) || [null, o.oneline, ""];
+      const tone = /좋았어요/.test(m[1]) ? "good" : /나빴어요/.test(m[1]) ? "bad" : "flat";
+      return el("div", { class: "ol-row " + tone }, el("span", { class: "ol-v " + cls(o.raw), text: pct(o.raw) }),
+        el("span", { class: "ol-t" }, el("b", { text: m[1] }), el("span", { class: "ol-sub", text: m[2] })));
     }));
     const sc = D.factors.semi_chart;
     if (sc) chart(`c-${k}-fsemi`, { type: "line", data: { labels: sc.months.map(lab), datasets: [
@@ -584,6 +607,7 @@
       { label: "창고(재고)", data: sm.map((x) => x["재고_" + k]), backgroundColor: c.down }] },
       options: { plugins: { valueLabels: { on: true, fmt: (v) => pct(v) } }, scales: { y: { ticks: { callback: (v) => v + "%" } } } } });
     itemDetails(k);
+    indStory(k);
     table(`${k}-smonths`, [{ t: "달", l: 1 }, { t: "만든 양" }, { t: "내보낸 양" }, { t: "창고" }, { t: "재고율" }, { t: "흐름", l: 1 }, { t: "풀이", l: 1 }],
       [...S.series].reverse().filter((x) => x["생산_" + k] !== null).map((x) => { const f2 = x["flow_" + k];
         return { cells: [lab(x.month), cl(x["생산_" + k]), cl(x["출하_" + k]), cl(x["재고_" + k]), n1(x.재고율), { t: f2.label, cls: "flow " + f2.tag }, f2.text] }; }));
@@ -648,7 +672,13 @@
       { label: "선박(억 달러)", data: sh.amount.map((v) => v / 100), backgroundColor: sh.yoy_series.map((y) => (y < 0 ? c.gray : c.blue)) }] },
       options: { plugins: { legend: { display: false }, valueLabels: { on: true, fmt: (v) => v.toFixed(0) },
         tooltip: { callbacks: { afterLabel: (x) => "전년비 " + pct(sh.yoy_series[x.dataIndex]) } } } } });
-    cards("ship-cards", D.auto_ship.ship_texts.map((t) => ({ tag: t.tag, verdict: t.title, text: t.text })));
+    const sa = D.auto_ship.ship_analysis;
+    cards("ship-cards", (sa ? sa.texts : D.auto_ship.ship_texts).map((t) => ({ tag: t.tag, verdict: t.title, text: t.text })));
+    if (sa) chart("c-ship-wd", { data: { labels: ms.map(lab), datasets: [
+      { type: "bar", label: "선박 수출(억 달러)", data: sa.amount, backgroundColor: c.blue, yAxisID: "y" },
+      { type: "line", label: "수출일수(일, 오른쪽)", data: sa.workdays, borderColor: c.warn, backgroundColor: c.warn, tension: 0, yAxisID: "y1" }] },
+      options: { interaction: { mode: "index", intersect: false }, plugins: { valueLabels: { on: true, fmt: (v) => v.toFixed(0) } },
+        scales: { y1: { position: "right", min: 15, max: 25, grid: { drawOnChartArea: false } } } } });
   };
 
   R.mood = () => {
