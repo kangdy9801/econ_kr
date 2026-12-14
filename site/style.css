@@ -8,7 +8,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; font-size: 15px; line-height: 1.6; }
-.wrap { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+.wrap { max-width: 1680px; margin: 0 auto; padding: 0 24px; }
 .top { background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
 .top h1 { font-size: 20px; margin: 14px 0 0; }
 .sub { margin: 2px 0 8px; color: var(--muted); font-size: 13px; }

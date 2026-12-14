@@ -348,7 +348,6 @@
     <div class="box"><h2 id="${k}-fpv-h"></h2><div class="chart tall"><canvas id="c-${k}-fpv"></canvas></div><p class="hint" id="${k}-fpv-hint"></p></div>
     <div class="box"><h2>품목별: 무엇 때문에 변했나</h2>
       <p class="hint" id="${k}-fitems-hint"></p>
-      <div class="chart tall"><canvas id="c-${k}-fitems"></canvas></div>
       <div class="scroll"><table class="tbl" id="${k}-fitems"></table></div></div>
     <div class="box"><h2>반도체: 수출액 · 값 · 추정한 양 (7월 = 100)</h2><div class="chart"><canvas id="c-${k}-fsemi"></canvas></div>
       <p class="hint">하루 평균 수출액을 D램 값으로 나누면 '판 양'을 어림할 수 있어요. 검은 선(수출액)이 주황 선(값)보다 훨씬 높으면 값만 오른 게 아니라 양도 늘어난 거예요.</p></div>
@@ -535,12 +534,6 @@
     $(`#${k}-fitems-hint`).textContent = isM
       ? "지난달 비교는 보도자료에 품목별 값·양 숫자가 없어서, 반도체(D램 값)만 값과 양을 나눠요. 다른 품목은 '일한 날'과 '하루 평균'으로 나누고 공장 출하를 같이 봐요."
       : "숫자가 있는 품목(반도체·석유제품·석유화학·철강)은 값과 양을 계산해서 나누고, 나머지는 보도자료 문장('단가 상승' = 값↑, '물량 증가' = 양↑)을 화살표로 표시해요.";
-    const ds = (key, label, color) => ({ label, data: its.map((i) => i.parts[key] ?? null), backgroundColor: color, stack: "s" });
-    chart(`c-${k}-fitems`, { type: "bar", data: { labels: its.map((i) => i.name), datasets: [
-      ds("wd", "일한 날", col.wd), ds("price", "값", col.price), ds("volume", "양", col.volume), ds("rest", "하루 평균(값·양 못 나눔)", col.rest)] },
-      options: { indexAxis: "y", interaction: { mode: "index", intersect: false },
-        plugins: { tooltip: { callbacks: { footer: (x) => "수출 금액 " + pct(its[x[0].dataIndex].raw) } } },
-        scales: { x: { stacked: true, ticks: { callback: (v) => v + "%p" } }, y: { stacked: true } } } });
     const ar = (d) => (d === 1 ? "↑" : d === -1 ? "↓" : d === 2 ? "↕" : "");
     const priceCell = (o) => o.price !== null ? { t: pct(o.price) + (o.price2 !== null && o.price2 !== undefined ? ` (낸드 ${pct(o.price2)})` : ""), cls: cls(o.price) }
       : o.clue && o.clue.price ? { t: ar(o.clue.price) + " 보도자료", cls: o.clue.price === 1 ? "up" : o.clue.price === -1 ? "down" : "" } : "—";
